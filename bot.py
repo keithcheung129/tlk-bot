@@ -1,4 +1,4 @@
-import os, aiohttp, asyncio, time, json
+import os, io, aiohttp, asyncio, time, json
 from pathlib import Path
 from dotenv import load_dotenv, find_dotenv
 
@@ -137,6 +137,24 @@ class RevealState(discord.ui.View):
         self.total = len(pulls_sorted)
         self.revealed = 0
         self.done = False
+        self.images = {}  # image url -> bytes
+        self._prefetch = asyncio.create_task(self._prefetch_images())
+        
+    async def _prefetch_images(self):
+        sess = getattr(bot, "http_session", None)
+        if not sess:
+            return
+        async def grab(url):
+            for _ in range(2):  # one retry
+                try:
+                    async with sess.get(url, timeout=aiohttp.ClientTimeout(total=8)) as r:
+                        if r.status == 200:
+                            self.images[url] = await r.read()
+                            return
+                except Exception:
+                    pass
+        urls = {c.get("image_ref") for c in self.pulls_sorted if c.get("image_ref")}
+        await asyncio.gather(*(grab(u) for u in urls))
 
     async def _post_summary(self, itx: discord.Interaction):
         rarity_em = {"N":"⚪","R":"🟦","AR":"🟪","SR":"🟧","IR":"🟣","SSR":"🟨"}
@@ -245,9 +263,25 @@ class RevealState(discord.ui.View):
             description=f"Card {self.revealed}/{self.total}",
             color=color,
         )
+                files = []
         if img:
-            reveal_embed.set_image(url=img)
-        await itx.message.edit(embed=reveal_embed, view=self) 
+            data = self.images.get(img)
+            if data is None and not self._prefetch.done():
+                try:  # downloads still running: wait up to 5s
+                    await asyncio.wait_for(asyncio.shield(self._prefetch), timeout=5)
+                except Exception:
+                    pass
+                data = self.images.get(img)
+            if data:
+                ext = img.split("?")[0].rsplit(".", 1)[-1].lower()
+                fname = f"card.{ext if ext in ('png','jpg','jpeg','webp','gif') else 'png'}"
+                files = [discord.File(io.BytesIO(data), filename=fname)]
+                reveal_embed.set_image(url=f"attachment://{fname}")
+            else:
+                reveal_embed.set_image(url=img)  # fallback: Discord fetches it
+        else:
+            print(f"[reveal] no image_ref for {card.get('card_id')}")
+        await itx.message.edit(embed=reveal_embed, attachments=files, view=self)
         if self.queue:
             return
         self.done = True
