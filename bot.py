@@ -263,7 +263,7 @@ class RevealState(discord.ui.View):
             description=f"Card {self.revealed}/{self.total}",
             color=color,
         )
-                files = []
+        files = []
         if img:
             data = self.images.get(img)
             if data is None and not self._prefetch.done():
