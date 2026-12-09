@@ -544,14 +544,15 @@ async def open_pack(interaction: discord.Interaction, pack: str = "Base Pack"):
             "page_size": PACK_SIZE * 2,
             "unique_only": False,
             "rarity": "ALL", "position": "ALL", "batch": "ALL",
+            "sort": "recent",   # newest first (default sort is rarity-first, which showed the wrong cards)
         })
         items = (col or {}).get("items") or []
         def ts(it):
             try: return int(it.get("acquired_ts") or it.get("ts") or 0)
             except: return 0
+        # only cards acquired since this /open started; never fall back to old cards
         recent = [it for it in items if ts(it) >= started_ms - 200000]
-        pool = recent[:PACK_SIZE] or items[:PACK_SIZE]
-        return [_normalize_card(it) for it in pool]
+        return [_normalize_card(it) for it in recent[:PACK_SIZE]]
 
     try:
         # If value looks like a legacy action (e.g., "open_base"), call it directly.
